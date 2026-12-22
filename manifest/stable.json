@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-22T15:59:22Z",
+  "scripts": {
+    "weather-widget": {
+      "id": "weather-widget",
+      "version": "1.0.0",
+      "url": "https://raw.githubusercontent.com/liyang1105/scriptable/main/scripts/weather-widget.main.js",
+      "sha256": "347e5314e7d1a362ebde07e56431895070a594b10687b2b460b21dbfb180518d",
+      "byteLength": 3293,
+      "releasedAt": "2026-12-22T15:59:22Z",
+      "notes": "天氣小工具 1.0.0：自動更新版，點 widget 開 iOS 天氣 App。"
+    }
+  }
+}
