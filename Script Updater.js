@@ -3,14 +3,11 @@
 // icon-color: deep-gray; icon-glyph: download;
 
 // ===== 設定 =====
-// 公開 repo 不需要 token；Keychain 有 github_token 時才會帶上（私人 repo 用）
+// 公開 repo 專用：永遠匿名存取，不需要 token
 const OWNER = "liyang1105"; // GitHub 帳號
 const REPO = "scriptable"; // Repo 名稱
 const BRANCH = "main";
 const DIR = ""; // 腳本所在資料夾，根目錄留空，例如 "scripts"
-const TOKEN = Keychain.contains("github_token")
-  ? Keychain.get("github_token")
-  : null;
 
 const DEFAULT_HEADER = [
   "// Variables used by Scriptable.",
@@ -71,7 +68,6 @@ async function gh(path, raw) {
   req.headers = {
     Accept: raw ? "application/vnd.github.raw" : "application/vnd.github+json",
     "User-Agent": "Scriptable-Installer",
-    ...(TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {}),
   };
   req.timeoutInterval = 15;
   const text = await req.loadString();
