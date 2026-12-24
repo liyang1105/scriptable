@@ -1,9 +1,9 @@
-// @scriptable-auto-update id=mrt-widget version=1.1.0
+// @scriptable-auto-update id=mrt-widget version=1.2.0
 // 捷運地圖主腳本，由 mrt-widget.js（loader）自動下載更新，請勿直接安裝此檔。
 
 // 捷運地圖 — Scriptable 中型 widget
 // 每次 widget 刷新時以 Location.current() 直接取得手機座標，
-// 程式內計算最近的台北捷運站，顯示該站前後各延伸 10 站，路線以倒 U（∩）形填滿 widget。
+// 程式內計算最近的台北捷運站，顯示該站前後各延伸 10 站，路線以主線橫排＋支線分岔（像真捷運圖）填滿 widget。
 // 站點資料（公開資料）：路線順序與座標整理自公開站表
 // (github.com/3cmFatHome/taipei-metro-stations 的 taipei.csv，
 //  環狀線與廣慈/奉天宮座標補自 OpenStreetMap)，共 119 站。
@@ -55,15 +55,119 @@ function formatDistance(m) {
   return m < 1000 ? Math.round(m) + " 公尺" : (m / 1000).toFixed(1) + " 公里";
 }
 
+// ---------- 路線圖資料（主線 + 支線分岔） ----------
+// 把該站所屬序列分組：中和新蘆線兩分支合併成一張圖（另一分支從大橋頭
+// 拉出）、支線與母線合併成一張圖（新北投/小碧潭從分岔站拉出），
+// 其餘每條線一張圖。轉乘站因此最多兩張圖，上下各一條主線橫排。
+const BRANCH_INFO = [
+  { seq: "新北投支線", parent: "淡水信義線", fork: "北投", stub: "新北投支線" },
+  { seq: "小碧潭支線", parent: "松山新店線", fork: "七張", stub: "小碧潭支線" },
+];
+const ORANGE_FORK = "大橋頭"; // 中和新蘆線分岔站，兩序列 index 11
+
+function seqByName(name) { return LINES.find(l => l.name === name); }
+function seqIndex(seq, name) { return seq.stations.findIndex(s => s[0] === name); }
+
+// 以 centerName 為中心取 ±10 站視窗，端點不足到端點為止、缺站留空欄。
+function buildDiagram(seq, centerName, title) {
+  const i = seqIndex(seq, centerName);
+  const from = Math.max(0, i - 10), to = Math.min(seq.stations.length - 1, i + 10);
+  const stations = [];
+  for (let j = from; j <= to; j++)
+    stations.push({ name: seq.stations[j][0], offset: j - i, isNearest: false });
+  return {
+    title: title || seq.name, color: seq.color, seqName: seq.name,
+    centerName, centerIndex: i, stations,
+    moreBefore: from > 0, moreAfter: to < seq.stations.length - 1,
+    termini: [
+      { name: seq.stations[0][0], inWindow: from === 0 },
+      { name: seq.stations[seq.stations.length - 1][0],
+        inWindow: to === seq.stations.length - 1 },
+    ],
+    forkOffset: null, branch: null,
+  };
+}
+
+// 把支線掛到主線圖上：分岔站在視窗內才畫；支線站以「經分岔站距最近站
+// ≤10 站」為顯示範圍，超出範圍只畫短 stub + 方向標籤。
+// branchStations: [{name, dist(距分岔站站數), isNearest}]
+function attachBranch(diagram, seq, forkName, branchStations, stubLabel, endLabel) {
+  const forkOffset = seqIndex(seq, forkName) - diagram.centerIndex;
+  if (Math.abs(forkOffset) > 10) return;
+  diagram.forkOffset = forkOffset;
+  const viaBase = Math.abs(forkOffset);
+  const included = branchStations.filter(s => viaBase + s.dist <= 10);
+  diagram.branch = {
+    stations: included,
+    truncated: included.length > 0 && included.length < branchStations.length,
+    stubLabel: included.length === 0 ? stubLabel : null,
+    endLabel: included.length > 0 && included.length < branchStations.length
+      ? endLabel : null,
+  };
+}
+
+function diagramsFor(stationName) {
+  const diagrams = [], seen = new Set();
+  for (const seq of LINES) {
+    const idx = seqIndex(seq, stationName);
+    if (idx < 0) continue;
+    const branchInfo = BRANCH_INFO.find(b => b.seq === seq.name);
+    const isOrange = seq.name.startsWith("中和新蘆線");
+    const key = isOrange ? "中和新蘆線" : branchInfo ? branchInfo.parent : seq.name;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    if (branchInfo && stationName !== branchInfo.fork) {
+      // 最近站在支線上（新北投/小碧潭）：主線以分岔站為中心照樣呈現，
+      // 最近站標在支線站上。
+      const parent = seqByName(branchInfo.parent);
+      const d = buildDiagram(parent, branchInfo.fork,
+        branchInfo.parent + "·" + branchInfo.seq);
+      attachBranch(d, parent, branchInfo.fork,
+        [{ name: stationName, dist: 1, isNearest: true }], null, null);
+      diagrams.push(d);
+    } else if (isOrange) {
+      // 主線選最近站所在分支；共用段/分岔站以迴龍為主線，蘆洲拉支線。
+      const luSeq = seqByName("中和新蘆線·蘆洲");
+      const huiSeq = seqByName("中和新蘆線·迴龍");
+      const luIdx = seqIndex(luSeq, stationName);
+      const mainSeq = luIdx > seqIndex(luSeq, ORANGE_FORK) ? luSeq : huiSeq;
+      const otherSeq = mainSeq === luSeq ? huiSeq : luSeq;
+      const d = buildDiagram(mainSeq, stationName, "中和新蘆線");
+      const forkIdx = seqIndex(otherSeq, ORANGE_FORK);
+      const branchStations = otherSeq.stations.slice(forkIdx + 1)
+        .map((s, i) => ({ name: s[0], dist: i + 1, isNearest: false }));
+      const otherTerminus = otherSeq.stations[otherSeq.stations.length - 1][0];
+      attachBranch(d, mainSeq, ORANGE_FORK, branchStations,
+        "往" + otherTerminus, "往" + otherTerminus);
+      diagrams.push(d);
+    } else {
+      const d = buildDiagram(seq, stationName);
+      const info = BRANCH_INFO.find(b => b.parent === seq.name);
+      if (info) {
+        const branchSeq = seqByName(info.seq);
+        const branchStations = branchSeq.stations.slice(1)
+          .map(s => ({ name: s[0], dist: 1, isNearest: s[0] === stationName }));
+        attachBranch(d, seq, info.fork, branchStations, info.stub, null);
+      }
+      diagrams.push(d);
+    }
+  }
+  for (const d of diagrams)
+    for (const st of d.stations) st.isNearest = st.name === stationName;
+  return diagrams;
+}
+
 // ---------- 繪圖（中型 widget 約 329×155pt，以 2x 繪製 658×310） ----------
-// 倒 U（∩）排版，填滿整個 widget：
-// - 單線：頂部橫排 offset -6..+6（13 站，間距 43.2px），兩側直行
-//   offset ±7..±10（每側 4 站，間距 55px），最近站在頂部中央高亮，
-//   ∩ 內側中央顯示站名、路線名與距離。站名水平排列、頂部上下交錯，
-//   字級 20px（長站名自動縮小至裝得下），標籤互不重疊。
-// - 轉乘站兩條線：左右各一條 ∩（每半 329px 寬，頂部 9 站、兩側各
-//   6 站），字級 15px，路線名直式置於 ∩ 內側中央。
-// - 端點不足 10 站就到端點為止，缺站位置留空，版面固定不跳動。
+// 主線橫排 + 支線分岔，像真捷運圖：
+// - 單線：頂部最近站大字 + 路線名/距離；主線橫貫、最近站置中高亮、
+//   前後各 10 站（端點不足留空欄、版面固定），站名直式排在主線上方；
+//   支線從分岔站斜向拉到下方橫排，站名上下交錯。無支線時主線下移、
+//   下方標兩端方向（往端點站）。
+// - 轉乘站兩條線：上下各一條主線橫排（各 ±10 站），站名水平上下交錯
+//   （有支線時三排全在主線上方、支線在下方，站名兩排交錯），
+//   路線名以路線色標在頂部右側、與上下順序對應。
+// - 支線方向以向右為自然方向，右側空間不足（站距 <30px）才向左折。
 function estTextWidth(text, fontSize) {
   let w = 0;
   for (const ch of text)
@@ -77,115 +181,233 @@ function fitFont(text, base, maxWidth, minFont) {
   return fs;
 }
 
-// 計算一條線在 box 內的 ∩ 座標與標籤矩形（純函式，可單元測試）。
-// box: {x, y, w, h, topCount, font, minFont, legInset, topY, legBottom}
-function layoutWindow(win, box) {
-  const halfTop = (box.topCount - 1) / 2;
-  const cx = box.x + box.w / 2;
-  const step = (box.w - box.legInset * 2) / (box.topCount - 1);
-  const maxLeg = 10 - halfTop;
-  const legStep = (box.legBottom - box.topY) / maxLeg;
-  const points = [], labels = [];
-  for (const st of win.stations) {
-    const o = st.offset;
-    let px, py, label;
-    if (Math.abs(o) <= halfTop) {
-      px = cx + o * step; py = box.y + box.topY;
-      const w = step * 2 - 6;
-      const fs = fitFont(st.name, box.font, w, box.topMinFont);
-      const above = (o + halfTop) % 2 === 1;
-      label = { name: st.name, offset: o, font: fs, align: "center",
-        rect: { x: px - w / 2, y: above ? py - box.font - 13 : py + 12, w, h: box.font } };
-    } else {
-      const side = o < 0 ? -1 : 1, k = Math.abs(o) - halfTop;
-      px = side < 0 ? box.x + box.legInset : box.x + box.w - box.legInset;
-      py = box.y + box.topY + k * legStep;
-      const w = box.legLabelW;
-      const fs = fitFont(st.name, box.font, w, box.minFont);
-      label = { name: st.name, offset: o, font: fs, align: side < 0 ? "left" : "right",
-        rect: { x: side < 0 ? px + 14 : px - 14 - w, y: py - box.font / 2, w, h: box.font } };
-    }
-    points.push({ name: st.name, offset: o, x: px, y: py });
-    labels.push(label);
+// 直式站名的排字單位：中文字逐字、英數連續段（如 101）併為一單位。
+function verticalTokens(name) {
+  const tokens = [];
+  let ascii = "";
+  for (const ch of name) {
+    if (/[0-9A-Za-z]/.test(ch)) { ascii += ch; continue; }
+    if (ascii) { tokens.push(ascii); ascii = ""; }
+    tokens.push(ch);
   }
-  return { points, labels };
+  if (ascii) tokens.push(ascii);
+  return tokens;
 }
 
-function drawWindow(ctx, win, box, fg, sub) {
-  const { points, labels } = layoutWindow(win, box);
-  const lw = box.font > 18 ? 7 : 6;
-  // 路線（軸向線段，∩ 路徑）
-  ctx.setFillColor(new Color(win.color));
-  for (let i = 0; i + 1 < points.length; i++) {
-    const a = points[i], b = points[i + 1];
-    ctx.fillRect(new Rect(Math.min(a.x, b.x) - lw / 2, Math.min(a.y, b.y) - lw / 2,
-      Math.abs(b.x - a.x) + lw, Math.abs(b.y - a.y) + lw));
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+// 水平標籤：rect 寬 = 估計字寬 + 8 padding，置中於 cx 並夾在畫布內。
+function hLabel(text, cx, y, font, opts) {
+  const w = estTextWidth(text, font) + 8;
+  return Object.assign({
+    text, font, vertical: false, bold: false, colorRole: "sub",
+    rect: { x: clamp(cx - w / 2, 6, 652 - w), y, w, h: font + 3 },
+  }, opts || {});
+}
+
+// 計算一張路線圖在 band 內的座標（純函式，可單元測試）。
+// mode: "single"（直式站名）或 "transfer"（水平交錯站名）
+function layoutDiagram(diagram, band, mode) {
+  const single = mode === "single";
+  const hasBranch = !!diagram.branch;
+  const leftX = 34, rightX = 624, step = (rightX - leftX) / 20;
+  const mainY = single ? band.y + (hasBranch ? 132 : 160)
+                       : band.y + (hasBranch ? 72 : 68);
+  const branchY = single ? band.y + 210 : band.y + 118;
+  const xFor = o => leftX + (o + 10) * step;
+  const points = [], labels = [], segments = [];
+  const seg = (x1, y1, x2, y2, role, width) =>
+    segments.push({ x1, y1, x2, y2, color: diagram.color, colorRole: role, width });
+
+  // 主線（視窗外還有站時向外延伸一小段，表示路線繼續）
+  const sts = diagram.stations;
+  const lineFrom = xFor(sts[0].offset) - (diagram.moreBefore ? 16 : 0);
+  const lineTo = xFor(sts[sts.length - 1].offset) + (diagram.moreAfter ? 16 : 0);
+  seg(lineFrom, mainY, lineTo, mainY, "line", single ? 7 : 6);
+
+  for (const st of sts) {
+    const px = xFor(st.offset);
+    points.push({ name: st.name, x: px, y: mainY, color: diagram.color,
+      r: st.isNearest ? (single ? 11 : 9.5) : (single ? 7 : 6),
+      isNearest: st.isNearest, isFork: st.offset === diagram.forkOffset });
+    if (single) {
+      const tokens = verticalTokens(st.name);
+      const labelBottom = mainY - 16, availH = labelBottom - (band.y + 4);
+      let font = Math.min(20, availH / (tokens.length * 1.08));
+      font = Math.max(13, Math.floor(font * 2) / 2);
+      const h = tokens.length * font * 1.08;
+      labels.push({ text: st.name, tokens, font, vertical: true,
+        bold: st.isNearest, colorRole: st.isNearest ? "fg" : "sub",
+        rect: { x: px - (font + 4) / 2, y: labelBottom - h, w: font + 4, h } });
+    } else {
+      const cycle = hasBranch ? 3 : 4;
+      const row = ((st.offset + 10) % cycle + cycle) % cycle;
+      const rowsY = hasBranch
+        ? [band.y + 6, band.y + 26, band.y + 46]
+        : [band.y + 8, band.y + 30, band.y + 84, band.y + 106];
+      const font = fitFont(st.name, 15.5, cycle * step - 16, 10.5);
+      labels.push(hLabel(st.name, px, rowsY[row], font,
+        { bold: st.isNearest, colorRole: st.isNearest ? "fg" : "sub" }));
+      // 交錯標籤的引線，把站名連回主線圓點
+      const above = row < 2;
+      seg(px, above ? rowsY[row] + font + 3 : rowsY[row],
+          px, mainY + (above ? -9 : 9), "tick", 1.5);
+    }
   }
-  // 圓點（最近站放大 + 白邊）
-  for (const pt of points) {
-    const here = pt.offset === 0, r = here ? box.font * 0.62 : box.font * 0.38;
-    if (here) { ctx.setFillColor(fg); ctx.fillEllipse(new Rect(pt.x - r - 3, pt.y - r - 3, (r + 3) * 2, (r + 3) * 2)); }
-    ctx.setFillColor(new Color(win.color));
+
+  // 無支線的單線：主線下方標兩端方向
+  if (single && !hasBranch) {
+    const [t0, t1] = diagram.termini;
+    if (!t0.inWindow)
+      labels.push(hLabel("往 " + t0.name,
+        24 + estTextWidth("往 " + t0.name, 17) / 2, mainY + 24, 17));
+    if (!t1.inWindow)
+      labels.push(hLabel("往 " + t1.name,
+        634 - estTextWidth("往 " + t1.name, 17) / 2, mainY + 24, 17));
+  }
+
+  // 支線分岔
+  if (hasBranch) {
+    const forkX = xFor(diagram.forkOffset);
+    const branch = diagram.branch;
+    const branchFont = single ? 16 : 14;
+    const firstGap = single ? 38 : 36;
+    const count = branch.stations.length;
+    if (count === 0) {
+      // stub：支線站在顯示範圍外，只畫短斜線 + 方向標籤
+      const dir = 652 - forkX >= 110 ? 1 : -1;
+      seg(forkX, mainY, forkX + dir * 36, branchY, "line", single ? 7 : 6);
+      seg(forkX + dir * 36, branchY, forkX + dir * 54, branchY, "line", single ? 7 : 6);
+      labels.push(hLabel(branch.stubLabel, forkX + dir * 54 +
+        dir * (estTextWidth(branch.stubLabel, branchFont) / 2 + 8),
+        branchY - branchFont / 2 - 1, branchFont, { bold: true }));
+    } else {
+      const endExtra = branch.endLabel
+        ? estTextWidth(branch.endLabel, branchFont) + 52 : 34;
+      const spacingFor = avail => count > 1
+        ? (avail - firstGap - endExtra) / (count - 1) : 48;
+      const rightSpacing = spacingFor(652 - forkX);
+      const leftSpacing = spacingFor(forkX - 6);
+      let dir = 1;
+      if (!(rightSpacing >= 30 || (count === 1 && 652 - forkX >= firstGap + 34))
+          && leftSpacing > rightSpacing) dir = -1;
+      const spacing = clamp(dir > 0 ? rightSpacing : leftSpacing, 24, 48);
+      const bPoints = branch.stations.map((s, i) => ({
+        name: s.name, x: forkX + dir * (firstGap + i * spacing), y: branchY,
+        color: diagram.color, r: s.isNearest ? (single ? 11 : 9.5) : (single ? 7 : 6),
+        isNearest: s.isNearest, isFork: false,
+      }));
+      seg(forkX, mainY, bPoints[0].x, branchY, "line", single ? 7 : 6);
+      const last = bPoints[bPoints.length - 1];
+      seg(bPoints[0].x, branchY,
+        last.x + (branch.truncated ? dir * 16 : 0), branchY, "line", single ? 7 : 6);
+      points.push(...bPoints);
+      branch.stations.forEach((s, i) => {
+        const font = fitFont(s.name, branchFont, spacing * 2 - 14, 10.5);
+        const y = single
+          ? (i % 2 === 0 ? branchY + 14 : branchY - 36)
+          : (i % 2 === 0 ? branchY - 40 : branchY - 22);
+        labels.push(hLabel(s.name, bPoints[i].x, y, font,
+          { bold: s.isNearest, colorRole: s.isNearest ? "fg" : "sub" }));
+      });
+      if (branch.endLabel) {
+        const text = dir > 0 ? branch.endLabel + " ›" : "‹ " + branch.endLabel;
+        labels.push(hLabel(text, last.x + dir *
+          (estTextWidth(text, branchFont) / 2 + 40),
+          branchY - branchFont / 2 - 1, branchFont, { bold: true }));
+      }
+    }
+  }
+  return { points, labels, segments };
+}
+
+// 整張 widget 的版面（純函式）：header + 一或兩張路線圖。
+function layoutAll(nearest, diagrams) {
+  const used = diagrams.slice(0, 2);
+  const labels = [], points = [], segments = [];
+  const dist = formatDistance(nearest.distance);
+  if (used.length === 1) {
+    const d = used[0];
+    labels.push(hLabel(nearest.name,
+      24 + estTextWidth(nearest.name, 40) / 2, 6, 40,
+      { bold: true, colorRole: "fg" }));
+    const title = d.title + " · " + dist;
+    const maxW = 634 - 24 - estTextWidth(nearest.name, 40) - 24;
+    const font = fitFont(title, 22, maxW, 15);
+    labels.push(hLabel(title, 634 - estTextWidth(title, font) / 2, 18, font,
+      { bold: true, colorRole: "line", color: d.color }));
+    const lay = layoutDiagram(d, { x: 0, y: 58, w: 658, h: 252 }, "single");
+    labels.push(...lay.labels); points.push(...lay.points);
+    segments.push(...lay.segments);
+  } else {
+    labels.push(hLabel(nearest.name,
+      24 + estTextWidth(nearest.name, 34) / 2, 1, 34,
+      { bold: true, colorRole: "fg" }));
+    labels.push(hLabel(dist,
+      38 + estTextWidth(nearest.name, 34) + estTextWidth(dist, 19) / 2, 10, 19));
+    used.forEach((d, i) => {
+      labels.push(hLabel(d.title, 634 - estTextWidth(d.title, 16) / 2,
+        i * 17, 16, { bold: true, colorRole: "line", color: d.color }));
+      const lay = layoutDiagram(d, { x: 0, y: 36 + i * 137, w: 658, h: 137 },
+        "transfer");
+      labels.push(...lay.labels); points.push(...lay.points);
+      segments.push(...lay.segments);
+    });
+    segments.push({ x1: 24, y1: 172.5, x2: 634, y2: 172.5,
+      colorRole: "tick", width: 1 });
+  }
+  return { labels, points, segments, diagramsUsed: used.length };
+}
+
+function drawLayout(ctx, layout, fg, sub) {
+  const colorOf = item => item.colorRole === "fg" ? fg
+    : item.colorRole === "line" ? new Color(item.color) : sub;
+  for (const s of layout.segments) {
+    ctx.setStrokeColor(colorOf(s));
+    ctx.setLineWidth(s.width);
+    const path = new Path();
+    path.move(new Point(s.x1, s.y1));
+    path.addLine(new Point(s.x2, s.y2));
+    ctx.addPath(path);
+    ctx.strokePath();
+  }
+  for (const pt of layout.points) {
+    const r = pt.isFork && !pt.isNearest ? pt.r + 1.5 : pt.r;
+    if (pt.isNearest) {
+      ctx.setFillColor(fg);
+      ctx.fillEllipse(new Rect(pt.x - r - 3, pt.y - r - 3, (r + 3) * 2, (r + 3) * 2));
+    }
+    ctx.setFillColor(new Color(pt.color));
     ctx.fillEllipse(new Rect(pt.x - r, pt.y - r, r * 2, r * 2));
   }
-  // 站名
-  for (const lb of labels) {
-    if (lb.align === "left") ctx.setTextAlignedLeft();
-    else if (lb.align === "right") ctx.setTextAlignedRight();
-    else ctx.setTextAlignedCenter();
-    ctx.setFont(lb.offset === 0 ? Font.boldSystemFont(lb.font) : Font.systemFont(lb.font));
-    ctx.setTextColor(lb.offset === 0 ? fg : sub);
-    ctx.drawTextInRect(lb.name, new Rect(lb.rect.x, lb.rect.y, lb.rect.w, lb.rect.h));
+  ctx.setTextAlignedCenter();
+  for (const lb of layout.labels) {
+    ctx.setTextColor(colorOf(lb));
+    if (lb.vertical) {
+      const charH = lb.font * 1.08;
+      lb.tokens.forEach((token, i) => {
+        const fs = token.length > 1 ? lb.font * 0.72 : lb.font;
+        ctx.setFont(lb.bold ? Font.boldSystemFont(fs) : Font.systemFont(fs));
+        ctx.drawTextInRect(token,
+          new Rect(lb.rect.x, lb.rect.y + i * charH, lb.rect.w, charH));
+      });
+    } else {
+      ctx.setFont(lb.bold ? Font.boldSystemFont(lb.font) : Font.systemFont(lb.font));
+      ctx.drawTextInRect(lb.text,
+        new Rect(lb.rect.x, lb.rect.y, lb.rect.w, lb.rect.h));
+    }
   }
 }
 
-function drawWidget(nearest, windows) {
-  const W = 658, H = 310;
+function drawWidget(nearest, diagrams) {
   const ctx = new DrawContext();
-  ctx.size = new Size(W, H);
+  ctx.size = new Size(658, 310);
   ctx.opaque = false;
   ctx.respectScreenScale = true;
-
   const dark = Device.isUsingDarkAppearance();
   const fg = new Color(dark ? "#FFFFFF" : "#111111");
   const sub = new Color(dark ? "#BBBBBB" : "#555555");
-  const dist = formatDistance(nearest.distance);
-
-  if (windows.length === 1) {
-    const win = windows[0];
-    drawWindow(ctx, win, { x: 0, y: 0, w: W, h: H, topCount: 13, font: 20,
-      minFont: 14, topMinFont: 13, legInset: 70, topY: 64, legBottom: 284, legLabelW: 110 }, fg, sub);
-    // ∩ 內側中央：最近站 + 路線名/距離
-    ctx.setTextAlignedCenter();
-    ctx.setFont(Font.boldSystemFont(46));
-    ctx.setTextColor(fg);
-    ctx.drawTextInRect(nearest.name, new Rect(189, 156, 280, 56));
-    ctx.setFont(Font.boldSystemFont(24));
-    ctx.setTextColor(new Color(win.color));
-    ctx.drawTextInRect(win.line, new Rect(189, 222, 280, 30));
-    ctx.setFont(Font.systemFont(22));
-    ctx.setTextColor(sub);
-    ctx.drawTextInRect(dist, new Rect(189, 254, 280, 28));
-  } else {
-    // 轉乘站：左右各一條 ∩
-    windows.slice(0, 2).forEach((win, i) => {
-      const box = { x: i * 329, y: 0, w: 329, h: H, topCount: 9, font: 15,
-        minFont: 12, topMinFont: 9, legInset: 42, topY: 60, legBottom: 284, legLabelW: 82 };
-      drawWindow(ctx, win, box, fg, sub);
-      // 路線名直式置於 ∩ 內側中央，距離置於其上
-      ctx.setTextAlignedCenter();
-      ctx.setFont(Font.systemFont(14));
-      ctx.setTextColor(sub);
-      ctx.drawTextInRect(dist, new Rect(box.x + 124, 98, 81, 18));
-      ctx.setFont(Font.boldSystemFont(19));
-      ctx.setTextColor(new Color(win.color));
-      [...win.line].forEach((ch, ci) =>
-        ctx.drawTextInRect(ch, new Rect(box.x + 152, 132 + ci * 21, 26, 22)));
-    });
-    // 中央分隔線
-    ctx.setFillColor(sub);
-    ctx.fillRect(new Rect(328, 24, 1.5, H - 48));
-  }
+  drawLayout(ctx, layoutAll(nearest, diagrams), fg, sub);
   return ctx.getImage();
 }
 
@@ -209,10 +431,10 @@ async function buildWidget() {
     return messageWidget("🚇 捷運地圖", "定位結果為空，請確認定位服務已開啟。");
 
   const nearest = nearestStation(loc.latitude, loc.longitude);
-  const windows = windowsFor(nearest.name);
+  const diagrams = diagramsFor(nearest.name);
   const w = new ListWidget();
   w.setPadding(0, 0, 0, 0);
-  const img = w.addImage(drawWidget(nearest, windows));
+  const img = w.addImage(drawWidget(nearest, diagrams));
   img.imageSize = new Size(329, 155);
   // 建議系統約 15 分鐘後刷新（實際時機由 iOS 決定）
   w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
@@ -228,4 +450,4 @@ async function main(context) {
   }
 }
 
-module.exports = { main, _test: { LINES, nearestStation, windowsFor, layoutWindow, estTextWidth } };
+module.exports = { main, _test: { LINES, nearestStation, windowsFor, diagramsFor, layoutDiagram, layoutAll, estTextWidth } };

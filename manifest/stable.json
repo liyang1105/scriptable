@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-24T10:59:29Z",
+  "generatedAt": "2026-12-24T11:19:47Z",
   "scripts": {
     "weather-widget": {
       "id": "weather-widget",
@@ -13,12 +13,12 @@
     },
     "mrt-widget": {
       "id": "mrt-widget",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "url": "https://raw.githubusercontent.com/liyang1105/scriptable/main/scripts/mrt-widget.main.js",
-      "sha256": "50cdfb4e9a3aced6a352ee9c68bc7806ebd86986aa29a8611125622e621e268b",
-      "byteLength": 15727,
-      "releasedAt": "2026-12-24T10:59:29Z",
-      "notes": "捷運地圖 1.1.0：前後各延伸 10 站，路線改倒 U（∩）形填滿中型 widget；定位在本機計算，不送出座標。"
+      "sha256": "eb9384b7e008fef392b28cf117c5b66c6fdd73ace953085e74b2467b2f80dea0",
+      "byteLength": 25884,
+      "releasedAt": "2026-12-24T11:19:47Z",
+      "notes": "捷運地圖 1.2.0：排版改主線橫排＋支線分岔（像真捷運圖），前後各延伸 10 站，橘線/新北投/小碧潭支線從分岔站拉出，轉乘站上下兩條主線；定位在本機計算，不送出座標。"
     }
   }
 }
