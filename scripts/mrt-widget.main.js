@@ -1,9 +1,9 @@
-// @scriptable-auto-update id=mrt-widget version=1.0.0
+// @scriptable-auto-update id=mrt-widget version=1.1.0
 // 捷運地圖主腳本，由 mrt-widget.js（loader）自動下載更新，請勿直接安裝此檔。
 
 // 捷運地圖 — Scriptable 中型 widget
 // 每次 widget 刷新時以 Location.current() 直接取得手機座標，
-// 程式內計算最近的台北捷運站，顯示該站左右各延伸 5 站。
+// 程式內計算最近的台北捷運站，顯示該站前後各延伸 10 站，路線以倒 U（∩）形填滿 widget。
 // 站點資料（公開資料）：路線順序與座標整理自公開站表
 // (github.com/3cmFatHome/taipei-metro-stations 的 taipei.csv，
 //  環狀線與廣慈/奉天宮座標補自 OpenStreetMap)，共 119 站。
@@ -35,14 +35,14 @@ function nearestStation(lat, lon) {
   return best;
 }
 
-// 該站所屬每條線的 ±5 站視窗；端點不足就到端點為止，不越界。
+// 該站所屬每條線的 ±10 站視窗；端點不足就到端點為止，不越界。
 // 回傳 [{line, color, stations:[{name, offset}]}]，offset 0 = 最近站。
 function windowsFor(stationName) {
   const out = [];
   for (const line of LINES) {
     const i = line.stations.findIndex(s => s[0] === stationName);
     if (i < 0) continue;
-    const from = Math.max(0, i - 5), to = Math.min(line.stations.length - 1, i + 5);
+    const from = Math.max(0, i - 10), to = Math.min(line.stations.length - 1, i + 10);
     const stations = [];
     for (let j = from; j <= to; j++)
       stations.push({ name: line.stations[j][0], offset: j - i });
@@ -56,75 +56,136 @@ function formatDistance(m) {
 }
 
 // ---------- 繪圖（中型 widget 約 329×155pt，以 2x 繪製 658×310） ----------
-// 排版計算：左右 padding 各 16px，可用寬 626px；11 欄等寬，每欄 56.9px，
-// 站名直式逐字排列（字級 17px、字距 18px），最長站名 6 字 = 108px 高。
-// 兩條線時：標題 34px + 每條路線帶 128px（線名 20 + 路線線/圓點 16 +
-// 直式站名 92，5 字內全顯示，6 字站名以 15px 字級縮排）×2 = 290px ≤ 310。
-// 一條線時字級放大。欄位固定等寬，站名不裁切、不重疊、不跳動。
+// 倒 U（∩）排版，填滿整個 widget：
+// - 單線：頂部橫排 offset -6..+6（13 站，間距 43.2px），兩側直行
+//   offset ±7..±10（每側 4 站，間距 55px），最近站在頂部中央高亮，
+//   ∩ 內側中央顯示站名、路線名與距離。站名水平排列、頂部上下交錯，
+//   字級 20px（長站名自動縮小至裝得下），標籤互不重疊。
+// - 轉乘站兩條線：左右各一條 ∩（每半 329px 寬，頂部 9 站、兩側各
+//   6 站），字級 15px，路線名直式置於 ∩ 內側中央。
+// - 端點不足 10 站就到端點為止，缺站位置留空，版面固定不跳動。
+function estTextWidth(text, fontSize) {
+  let w = 0;
+  for (const ch of text)
+    w += fontSize * (/[\u4e00-\u9fff]/.test(ch) ? 1 : ch === "/" ? 0.4 : 0.55);
+  return w;
+}
+
+function fitFont(text, base, maxWidth, minFont) {
+  let fs = base;
+  while (fs > minFont && estTextWidth(text, fs) > maxWidth) fs -= 0.5;
+  return fs;
+}
+
+// 計算一條線在 box 內的 ∩ 座標與標籤矩形（純函式，可單元測試）。
+// box: {x, y, w, h, topCount, font, minFont, legInset, topY, legBottom}
+function layoutWindow(win, box) {
+  const halfTop = (box.topCount - 1) / 2;
+  const cx = box.x + box.w / 2;
+  const step = (box.w - box.legInset * 2) / (box.topCount - 1);
+  const maxLeg = 10 - halfTop;
+  const legStep = (box.legBottom - box.topY) / maxLeg;
+  const points = [], labels = [];
+  for (const st of win.stations) {
+    const o = st.offset;
+    let px, py, label;
+    if (Math.abs(o) <= halfTop) {
+      px = cx + o * step; py = box.y + box.topY;
+      const w = step * 2 - 6;
+      const fs = fitFont(st.name, box.font, w, box.topMinFont);
+      const above = (o + halfTop) % 2 === 1;
+      label = { name: st.name, offset: o, font: fs, align: "center",
+        rect: { x: px - w / 2, y: above ? py - box.font - 13 : py + 12, w, h: box.font } };
+    } else {
+      const side = o < 0 ? -1 : 1, k = Math.abs(o) - halfTop;
+      px = side < 0 ? box.x + box.legInset : box.x + box.w - box.legInset;
+      py = box.y + box.topY + k * legStep;
+      const w = box.legLabelW;
+      const fs = fitFont(st.name, box.font, w, box.minFont);
+      label = { name: st.name, offset: o, font: fs, align: side < 0 ? "left" : "right",
+        rect: { x: side < 0 ? px + 14 : px - 14 - w, y: py - box.font / 2, w, h: box.font } };
+    }
+    points.push({ name: st.name, offset: o, x: px, y: py });
+    labels.push(label);
+  }
+  return { points, labels };
+}
+
+function drawWindow(ctx, win, box, fg, sub) {
+  const { points, labels } = layoutWindow(win, box);
+  const lw = box.font > 18 ? 7 : 6;
+  // 路線（軸向線段，∩ 路徑）
+  ctx.setFillColor(new Color(win.color));
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i], b = points[i + 1];
+    ctx.fillRect(new Rect(Math.min(a.x, b.x) - lw / 2, Math.min(a.y, b.y) - lw / 2,
+      Math.abs(b.x - a.x) + lw, Math.abs(b.y - a.y) + lw));
+  }
+  // 圓點（最近站放大 + 白邊）
+  for (const pt of points) {
+    const here = pt.offset === 0, r = here ? box.font * 0.62 : box.font * 0.38;
+    if (here) { ctx.setFillColor(fg); ctx.fillEllipse(new Rect(pt.x - r - 3, pt.y - r - 3, (r + 3) * 2, (r + 3) * 2)); }
+    ctx.setFillColor(new Color(win.color));
+    ctx.fillEllipse(new Rect(pt.x - r, pt.y - r, r * 2, r * 2));
+  }
+  // 站名
+  for (const lb of labels) {
+    if (lb.align === "left") ctx.setTextAlignedLeft();
+    else if (lb.align === "right") ctx.setTextAlignedRight();
+    else ctx.setTextAlignedCenter();
+    ctx.setFont(lb.offset === 0 ? Font.boldSystemFont(lb.font) : Font.systemFont(lb.font));
+    ctx.setTextColor(lb.offset === 0 ? fg : sub);
+    ctx.drawTextInRect(lb.name, new Rect(lb.rect.x, lb.rect.y, lb.rect.w, lb.rect.h));
+  }
+}
+
 function drawWidget(nearest, windows) {
-  const W = 658, H = 310, PAD = 16;
+  const W = 658, H = 310;
   const ctx = new DrawContext();
   ctx.size = new Size(W, H);
   ctx.opaque = false;
   ctx.respectScreenScale = true;
-  ctx.setTextAlignedCenter();
 
   const dark = Device.isUsingDarkAppearance();
   const fg = new Color(dark ? "#FFFFFF" : "#111111");
-  const sub = new Color(dark ? "#AAAAAA" : "#666666");
+  const sub = new Color(dark ? "#BBBBBB" : "#555555");
+  const dist = formatDistance(nearest.distance);
 
-  // 標題：最近站 + 距離
-  ctx.setTextAlignedLeft();
-  ctx.setFont(Font.boldSystemFont(30));
-  ctx.setTextColor(fg);
-  ctx.drawTextInRect("🚇 " + nearest.name, new Rect(PAD, 6, 420, 36));
-  ctx.setFont(Font.systemFont(22));
-  ctx.setTextColor(sub);
-  ctx.drawTextInRect(formatDistance(nearest.distance), new Rect(W - PAD - 180, 12, 180, 30));
-
-  ctx.setTextAlignedCenter();
-  const two = windows.length > 1;
-  const bandH = two ? 132 : 240;
-  const nameFont = two ? 17 : 24;
-  const charStep = two ? 17 : 26;
-
-  windows.slice(0, 2).forEach((win, bi) => {
-    const top = 42 + bi * bandH;
-    // 線名 + 路線色塊
-    ctx.setFillColor(new Color(win.color));
-    ctx.fillRect(new Rect(PAD, top + 2, 26, 14));
-    ctx.setFont(Font.boldSystemFont(19));
+  if (windows.length === 1) {
+    const win = windows[0];
+    drawWindow(ctx, win, { x: 0, y: 0, w: W, h: H, topCount: 13, font: 20,
+      minFont: 14, topMinFont: 13, legInset: 70, topY: 64, legBottom: 284, legLabelW: 110 }, fg, sub);
+    // ∩ 內側中央：最近站 + 路線名/距離
+    ctx.setTextAlignedCenter();
+    ctx.setFont(Font.boldSystemFont(46));
     ctx.setTextColor(fg);
-    ctx.drawTextInRect(win.line, new Rect(PAD + 34, top - 3, 300, 24));
-
-    const cols = 11; // 固定 11 欄（offset -5..+5），端點缺站留空欄，寬度不跳動
-    const colW = (W - PAD * 2) / cols;
-    const lineY = top + 30;
-    // 路線線
-    ctx.setFillColor(new Color(win.color));
-    const first = win.stations[0].offset + 5, last = win.stations[win.stations.length - 1].offset + 5;
-    ctx.fillRect(new Rect(PAD + colW * (first + 0.5), lineY - 3,
-      colW * (last - first), 6));
-
-    for (const st of win.stations) {
-      const cx = PAD + colW * (st.offset + 5.5);
-      const isHere = st.offset === 0;
-      // 圓點（最近站放大 + 白邊）
-      const r = isHere ? 13 : 8;
-      if (isHere) { ctx.setFillColor(fg); ctx.fillEllipse(new Rect(cx - r - 3, lineY - r - 3, (r + 3) * 2, (r + 3) * 2)); }
-      ctx.setFillColor(new Color(win.color));
-      ctx.fillEllipse(new Rect(cx - r, lineY - r, r * 2, r * 2));
-      // 直式站名
-      const chars = [...st.name];
-      const fs = chars.length > 5 && two ? 14 : nameFont;
-      const step = chars.length > 5 && two ? 14 : charStep;
-      ctx.setFont(isHere ? Font.boldSystemFont(fs) : Font.systemFont(fs));
-      ctx.setTextColor(isHere ? fg : sub);
-      chars.forEach((ch, ci) => {
-        ctx.drawTextInRect(ch, new Rect(cx - colW / 2, lineY + 14 + ci * step, colW, step + 4));
-      });
-    }
-  });
+    ctx.drawTextInRect(nearest.name, new Rect(189, 156, 280, 56));
+    ctx.setFont(Font.boldSystemFont(24));
+    ctx.setTextColor(new Color(win.color));
+    ctx.drawTextInRect(win.line, new Rect(189, 222, 280, 30));
+    ctx.setFont(Font.systemFont(22));
+    ctx.setTextColor(sub);
+    ctx.drawTextInRect(dist, new Rect(189, 254, 280, 28));
+  } else {
+    // 轉乘站：左右各一條 ∩
+    windows.slice(0, 2).forEach((win, i) => {
+      const box = { x: i * 329, y: 0, w: 329, h: H, topCount: 9, font: 15,
+        minFont: 12, topMinFont: 9, legInset: 42, topY: 60, legBottom: 284, legLabelW: 82 };
+      drawWindow(ctx, win, box, fg, sub);
+      // 路線名直式置於 ∩ 內側中央，距離置於其上
+      ctx.setTextAlignedCenter();
+      ctx.setFont(Font.systemFont(14));
+      ctx.setTextColor(sub);
+      ctx.drawTextInRect(dist, new Rect(box.x + 124, 98, 81, 18));
+      ctx.setFont(Font.boldSystemFont(19));
+      ctx.setTextColor(new Color(win.color));
+      [...win.line].forEach((ch, ci) =>
+        ctx.drawTextInRect(ch, new Rect(box.x + 152, 132 + ci * 21, 26, 22)));
+    });
+    // 中央分隔線
+    ctx.setFillColor(sub);
+    ctx.fillRect(new Rect(328, 24, 1.5, H - 48));
+  }
   return ctx.getImage();
 }
 
@@ -167,4 +228,4 @@ async function main(context) {
   }
 }
 
-module.exports = { main };
+module.exports = { main, _test: { LINES, nearestStation, windowsFor, layoutWindow, estTextWidth } };

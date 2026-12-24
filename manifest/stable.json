@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-24T10:21:14Z",
+  "generatedAt": "2026-12-24T10:59:29Z",
   "scripts": {
     "weather-widget": {
       "id": "weather-widget",
@@ -13,12 +13,12 @@
     },
     "mrt-widget": {
       "id": "mrt-widget",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "url": "https://raw.githubusercontent.com/liyang1105/scriptable/main/scripts/mrt-widget.main.js",
-      "sha256": "2ca0725a2045ccba231eda247b4c84162aa8d09958c6a4c6c0d2716bae12937e",
-      "byteLength": 12867,
-      "releasedAt": "2026-12-24T10:21:14Z",
-      "notes": "捷運地圖 1.0.0：中型 widget，定位在本機計算最近捷運站與左右各 5 站，不送出座標。"
+      "sha256": "50cdfb4e9a3aced6a352ee9c68bc7806ebd86986aa29a8611125622e621e268b",
+      "byteLength": 15727,
+      "releasedAt": "2026-12-24T10:59:29Z",
+      "notes": "捷運地圖 1.1.0：前後各延伸 10 站，路線改倒 U（∩）形填滿中型 widget；定位在本機計算，不送出座標。"
     }
   }
 }
