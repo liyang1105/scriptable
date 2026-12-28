@@ -48,6 +48,40 @@
 `scripts/mrt-widget.main.js` 是主腳本，由 `mrt-widget.js`
 自動下載更新（方式同天氣小工具），請勿直接安裝。
 
+## TimeTree 最近事件（timetree-nearest-widget.js）
+
+顯示指定 TimeTree 行事曆「當下進行中」的事件（多筆逐列顯示）；
+沒有進行中的事件時，顯示最近的下一件（同一開始時間多筆全顯示）。
+中型小工具為主，也支援小/大型與鎖定畫面。點 widget 開啟 TimeTree 網站。
+抓取失敗時會顯示上次成功的離線快取。
+
+這個腳本本身不內建任何私人網址：它呼叫的是你自己的「最近事件」
+webhook（例如自架 n8n 的 GET webhook，回傳
+`{ok, calendar:{name}, mode:"ongoing"|"upcoming"|"none", events:[{title, allDay, startTaipei, endTaipei, location}]}`）。
+
+### 安裝與設定
+
+1. 把 `timetree-nearest-widget.js` 放進 Scriptable
+   （iCloud Drive 的 Scriptable 資料夾，或在 App 內新增腳本貼上內容）。
+   `scripts/timetree-nearest-widget.main.js` 是主腳本，由 loader
+   自動下載更新（方式同天氣小工具），請勿直接安裝。
+2. 把中型小工具加到桌面、選擇這個腳本。
+3. 長按小工具 → 編輯小工具 → 把你的最近事件 webhook 完整 URL
+   貼到「參數」欄位。URL 可帶參數選帳號與行事曆，例如
+   `https://你的網域/webhook/你的路徑?account=account1&calendar=你的行事曆名稱`
+   （參數省略時用後端預設值）。
+   也可以改在 Scriptable App 內執行一次本腳本，依提示貼上 URL，
+   會存進裝置 Keychain（小工具參數優先於 Keychain）。
+
+設定成功後，小工具會顯示行事曆名稱、「進行中」或「下一件」標示，
+以及每筆事件的標題與時間；沒設定參數時會顯示設定提示。
+
+### 隱私說明
+
+webhook URL 等同鑰匙（知道網址的人就能讀你的行程），
+請勿分享、勿貼到公開處。腳本只會連到你填的那個 URL，
+事件快取只存在裝置本機。
+
 ## example/
 
 `example/` 內是參考範例，非本 repo 作者原創，僅供學習參考。
