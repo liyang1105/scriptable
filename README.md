@@ -52,12 +52,15 @@
 
 顯示指定 TimeTree 行事曆「當下進行中」的事件（多筆逐列顯示）；
 沒有進行中的事件時，顯示最近的下一件（同一開始時間多筆全顯示）。
+URL 參數 `calendar=all` 則把該帳號全部行事曆合併判斷，
+標題顯示「全部行事曆」，每筆事件標示所屬行事曆。
 中型小工具為主，也支援小/大型與鎖定畫面。點 widget 開啟 TimeTree 網站。
 抓取失敗時會顯示上次成功的離線快取。
 
 這個腳本本身不內建任何私人網址：它呼叫的是你自己的「最近事件」
 webhook（例如自架 n8n 的 GET webhook，回傳
-`{ok, calendar:{name}, mode:"ongoing"|"upcoming"|"none", events:[{title, allDay, startTaipei, endTaipei, location}]}`）。
+`{ok, calendar:{id,name}, calendars:[{id,name}], mode:"ongoing"|"upcoming"|"none", events:[{title, allDay, startTaipei, endTaipei, location, calendarId, calendarName}]}`；
+`calendar=all` 時 `calendar` 為 `{id:null, name:"全部行事曆"}`）。
 
 ### 安裝與設定
 
@@ -70,10 +73,15 @@ webhook（例如自架 n8n 的 GET webhook，回傳
    貼到「參數」欄位。URL 可帶參數選帳號與行事曆，例如
    `https://你的網域/webhook/你的路徑?account=account1&calendar=你的行事曆名稱`
    （參數省略時用後端預設值）。
+   想看全部行事曆合併的最近事件，改加 `?calendar=all`
+   （例如 `https://你的網域/webhook/你的路徑?calendar=all`，
+   或在既有參數後加 `&calendar=all`）；同時給 `calendarId` 時以
+   `calendarId` 為準。
    也可以改在 Scriptable App 內執行一次本腳本，依提示貼上 URL，
    會存進裝置 Keychain（小工具參數優先於 Keychain）。
 
-設定成功後，小工具會顯示行事曆名稱、「進行中」或「下一件」標示，
+設定成功後，小工具會顯示行事曆名稱（`calendar=all` 時為「全部行事曆」，
+每筆事件另標示所屬行事曆）、「進行中」或「下一件」標示，
 以及每筆事件的標題與時間；沒設定參數時會顯示設定提示。
 
 ### 隱私說明

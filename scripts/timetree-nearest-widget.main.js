@@ -1,13 +1,15 @@
-// @scriptable-auto-update id=timetree-nearest-widget version=1.0.0
+// @scriptable-auto-update id=timetree-nearest-widget version=1.1.0
 // TimeTree 最近事件主腳本，由 timetree-nearest-widget.js（loader）自動下載更新，請勿直接安裝此檔。
 //
 // 設定方式（二選一，URL 是你自己的鑰匙，不要分享給別人）：
 // 1. 把最近事件 webhook 的完整 URL 貼到小工具的「參數」欄位（長按小工具 → 編輯小工具 → 參數）。
 // 2. 或在 Scriptable App 內執行一次本腳本，依提示貼上 URL，會存進 Keychain。
-// URL 可帶參數選帳號與行事曆，例如在網址後加 ?account=account1&calendar=你的行事曆名稱（不帶就是預設值）。
+// URL 可帶參數選帳號與行事曆，例如在網址後加 ?account=account1&calendar=你的行事曆名稱（不帶就是預設值）；
+// calendar=all 表示該帳號全部行事曆合併判斷，每筆事件會標示所屬行事曆。
 
 const REFRESH_MINUTES = 20;
-const REQUEST_TIMEOUT_SECONDS = 30;
+// calendar=all 時後端逐一查每個行事曆，實測約 8–12 秒，慢的時候更久，timeout 留 60 秒
+const REQUEST_TIMEOUT_SECONDS = 60;
 const KEYCHAIN_KEY = "timetree-nearest-url";
 const CACHE_FILE = "timetree-nearest-cache.json";
 const PREVIEW_FAMILY = "medium";
@@ -162,6 +164,18 @@ function timeLabel(ms) {
 }
 
 // ===== Widget 版面 =====
+// calendar=all 時標題為「全部行事曆」，每筆事件另外標示所屬行事曆；
+// 單一行事曆模式標題已是該行事曆名，不重複顯示。舊版回傳/快取沒有 calendarName 時回空字串，不破版。
+function isAllCalendars(data) {
+  if (Array.isArray(data.calendars) && data.calendars.length > 1) return true;
+  return Boolean(data.calendar && data.calendar.id == null && data.calendar.name === "全部行事曆");
+}
+
+function eventSourceLabel(data, event) {
+  if (!isAllCalendars(data)) return "";
+  return event && event.calendarName ? String(event.calendarName) : "";
+}
+
 function modeLabel(mode) {
   if (mode === "ongoing") return "進行中";
   if (mode === "upcoming") return "下一件";
@@ -183,8 +197,9 @@ function buildWidget(data, family, note) {
     const w = new ListWidget();
     w.refreshAfterDate = new Date(Date.now() + REFRESH_MINUTES * 60 * 1000);
     w.url = "https://timetreeapp.com/";
+    const inlineSource = events.length ? eventSourceLabel(data, events[0]) : "";
     w.addText(events.length
-      ? modeLabel(data.mode) + "：" + events[0].title + "（" + eventTimeLabel(events[0]) + "）"
+      ? modeLabel(data.mode) + "：" + events[0].title + "（" + eventTimeLabel(events[0]) + (inlineSource ? " · " + inlineSource : "") + "）"
       : calendarName + "：近期沒有事件");
     return w;
   }
@@ -237,7 +252,8 @@ function buildWidget(data, family, note) {
       name.lineLimit = family === "small" ? 2 : 1;
       name.minimumScaleFactor = 0.7;
 
-      const when = w.addText(eventTimeLabel(event));
+      const source = eventSourceLabel(data, event);
+      const when = w.addText(eventTimeLabel(event) + (source ? " · " + source : ""));
       when.font = Font.systemFont(12);
       when.textColor = Color.dynamic(new Color("#636366"), new Color("#aeaeb2"));
       when.lineLimit = 1;
@@ -309,4 +325,4 @@ async function present(w, family) {
   }
 }
 
-module.exports = { main, _test: { eventTimeLabel, dateLabel, modeLabel } };
+module.exports = { main, _test: { eventTimeLabel, dateLabel, modeLabel, isAllCalendars, eventSourceLabel } };
