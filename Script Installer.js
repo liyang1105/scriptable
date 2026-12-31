@@ -28,8 +28,10 @@ try {
     const path = DIR ? `${DIR}/${params.file}` : params.file;
     results.push(await installScript(path));
   } else {
-    // 全部更新：根目錄 .js（天氣 loader、Installer 本身）+ example/ 範例
-    // scripts/ 內的主腳本由各 loader 自動下載，不直接安裝
+    // 全部更新：根目錄 .js（各 loader、Installer 本身）+ example/ 範例
+    // scripts/ 內的主腳本由各 loader 自動下載，不直接安裝；
+    // 但會重置各 loader 的更新檢查時間，讓下次執行立刻抓最新主腳本，
+    // 不必等 loader 的 6 小時檢查間隔（舊主腳本快取保留作失敗回退）。
     const dirs = [DIR, "example"];
     for (const dir of dirs) {
       const list = JSON.parse(await gh(dir, false)).filter(
@@ -100,10 +102,58 @@ async function installScript(path) {
       code = `${(old && getHeader(old)) || DEFAULT_HEADER}\n${code}`;
     }
 
-    if (old === code) return `✅ ${name}：已是最新`;
-    fm.writeString(local, code);
-    return `${exists ? "🔄" : "📦"} ${name}：${exists ? "已更新" : "已安裝"}`;
+    let line;
+    if (old === code) {
+      line = `✅ ${name}：已是最新`;
+    } else {
+      fm.writeString(local, code);
+      line = `${exists ? "🔄" : "📦"} ${name}：${exists ? "已更新" : "已安裝"}`;
+    }
+
+    // loader 本身沒變，主腳本也可能有新版：重置更新檢查時間，
+    // 下次執行該腳本/widget 時 loader 會立刻檢查 manifest 抓最新主腳本。
+    const reset = await resetUpdateCheck(code);
+    if (reset) line += `\n↻ ${name}：主腳本將於下次執行時更新`;
+    return line;
   } catch (e) {
     return `✗ ${name}：${e.message || e}`;
   }
+}
+
+// 從 loader 的 WRAPPER_CONFIG 取 id，重置其 auto-update state 的檢查時間。
+// 只改 lastCheckAt/lastAttemptAt，current/lastGood/bad 與 settings 都保留，
+// 新主腳本下載失敗時仍可退回舊版。回傳是否有重置到既有 state。
+async function resetUpdateCheck(loaderCode) {
+  const match = loaderCode.match(/WRAPPER_CONFIG\s*=\s*\{[^}]*"id"\s*:\s*"([A-Za-z0-9_-]+)"/);
+  if (!match) return false;
+  const scriptId = match[1];
+
+  let reset = false;
+  // loader 依腳本存放位置選 iCloud 或 local，兩邊都檢查
+  const managers = [];
+  try { managers.push(FileManager.iCloud()); } catch {}
+  managers.push(FileManager.local());
+
+  for (const manager of managers) {
+    try {
+      const statePath = manager.joinPath(
+        manager.documentsDirectory(),
+        `.scriptable-auto-update/${scriptId}/state.json`,
+      );
+      if (!manager.fileExists(statePath)) continue;
+      if (manager.isFileStoredIniCloud(statePath)) {
+        await manager.downloadFileFromiCloud(statePath);
+      }
+      const state = JSON.parse(manager.readString(statePath));
+      if (!state || typeof state !== "object") continue;
+      if (!state.lastCheckAt && !state.lastAttemptAt) continue;
+      state.lastCheckAt = 0;
+      state.lastAttemptAt = 0;
+      manager.writeString(statePath, JSON.stringify(state, null, 2) + "\n");
+      reset = true;
+    } catch {
+      // 單一位置失敗不擋其他腳本安裝
+    }
+  }
+  return reset;
 }
