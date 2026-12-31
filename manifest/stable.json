@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-31T07:07:29Z",
+  "generatedAt": "2026-12-31T07:16:04Z",
   "scripts": {
     "weather-widget": {
       "id": "weather-widget",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "url": "https://raw.githubusercontent.com/liyang1105/scriptable/main/scripts/weather-widget.main.js",
-      "sha256": "f325d64c8bfa1a8591979423fa4a57944b80daba5a694a480213ae8d3ba58115",
-      "byteLength": 3290,
-      "releasedAt": "2026-12-31T07:07:29Z",
-      "notes": "天氣小工具 1.0.1：後端 webhook URL 改為功能 slug 加亂碼的新路徑（2026-12-31 n8n API 標準化），參數與回應格式不變。"
+      "sha256": "c369afe7be5d8af048af3e036ff60991fbd56017b1ebff6b03aca963d341c088",
+      "byteLength": 3880,
+      "releasedAt": "2026-12-31T07:16:04Z",
+      "notes": "天氣小工具 1.0.2：後端回應缺少 scriptable 欄位（如舊 URL 404）時顯示「載入失敗（HTTP 狀態碼）」，不再顯示「無資料」掩蓋設定失效。"
     },
     "mrt-widget": {
       "id": "mrt-widget",

@@ -1,4 +1,4 @@
-// @scriptable-auto-update id=weather-widget version=1.0.1
+// @scriptable-auto-update id=weather-widget version=1.0.2
 // 天氣小工具主腳本，由 weather-widget.js（loader）自動下載更新，請勿直接安裝此檔。
 
 // ===== 設定 =====
@@ -44,24 +44,37 @@ async function main(context) {
 
   try {
     const res = await req.loadJSON();
+    const status = req.response ? Number(req.response.statusCode || 0) : 0;
 
-    // 3. 根據小工具類型選擇內容
+    // 後端換 URL 時舊路徑回 404 JSON（沒有 scriptable 欄位），
+    // 要顯示載入失敗與狀態碼，不要用「無資料」掩蓋設定失效。
     const result = getWidgetContent(res, family);
+    if (result == null) {
+      const err = new Error("回應缺少 scriptable 欄位");
+      err.statusCode = status;
+      throw err;
+    }
 
-    // 4. 建立並顯示小工具
+    // 3. 建立並顯示小工具
     await present(buildWidget(String(result), family), family);
   } catch (e) {
     console.error("處理失敗: " + e);
-    await present(buildWidget("載入失敗", family), family);
+    const status = Number(e && e.statusCode) ||
+      (req.response ? Number(req.response.statusCode || 0) : 0);
+    await present(
+      buildWidget(status ? `載入失敗（HTTP ${status}）` : "載入失敗", family),
+      family
+    );
   }
 }
 
 // ===== 根據小工具類型選擇內容 =====
 function getWidgetContent(res, family) {
-  const data = res?.scriptable ?? {};
+  const data = res?.scriptable;
+  if (!data || typeof data !== "object") return null;
 
   // 根據 widgetFamily 直接取得對應欄位
-  return data[family] ?? data.message ?? "無資料";
+  return data[family] ?? data.message ?? null;
 }
 
 // ===== 依尺寸建立小工具 =====
@@ -135,4 +148,4 @@ async function present(w, family) {
   }
 }
 
-module.exports = { main };
+module.exports = { main, _test: { getWidgetContent } };
