@@ -1,4 +1,4 @@
-// @scriptable-auto-update id=timetree-nearest-widget version=1.1.0
+// @scriptable-auto-update id=timetree-nearest-widget version=1.2.0
 // TimeTree 最近事件主腳本，由 timetree-nearest-widget.js（loader）自動下載更新，請勿直接安裝此檔。
 //
 // 設定方式（二選一，URL 是你自己的鑰匙，不要分享給別人）：
@@ -6,6 +6,8 @@
 // 2. 或在 Scriptable App 內執行一次本腳本，依提示貼上 URL，會存進 Keychain。
 // URL 可帶參數選帳號與行事曆，例如在網址後加 ?account=account1&calendar=你的行事曆名稱（不帶就是預設值）；
 // calendar=all 表示該帳號全部行事曆合併判斷，每筆事件會標示所屬行事曆。
+// 後端換 URL 後舊網址會回 HTTP 404：小工具會直接顯示「URL 已失效」與換新方式，
+// 不會拿離線快取掩蓋；在 App 內執行時會提示貼上新 URL 並存回 Keychain（參數欄位的舊 URL 仍須自己改）。
 
 const REFRESH_MINUTES = 20;
 // calendar=all 時後端逐一查每個行事曆，實測約 8–12 秒，慢的時候更久，timeout 留 60 秒
@@ -18,7 +20,8 @@ const PREVIEW_FAMILY = "medium";
 async function main(context) {
   const family = config.runsInWidget ? config.widgetFamily : PREVIEW_FAMILY;
 
-  let url = resolveUrl();
+  const resolved = resolveUrl();
+  let url = resolved.url;
   if (!url && config.runsInApp) {
     url = await promptForUrl();
   }
@@ -33,6 +36,32 @@ async function main(context) {
     await present(buildWidget(data, family, null), family);
   } catch (e) {
     console.error("抓取最近事件失敗: " + e);
+    if (isWebhookNotFound(e)) {
+      // 404 是設定失效（後端換了 URL），不是離線：不要顯示快取假裝正常。
+      if (config.runsInApp && resolved.source !== "parameter") {
+        const newUrl = await promptForUrl(
+          "目前的 webhook URL 已失效（HTTP 404），多半是後端換了網址。貼上新的完整 URL（可帶 ?account= 與 &calendar= 參數），會存進這台裝置的 Keychain。"
+        );
+        if (newUrl) {
+          try {
+            const data = await fetchNearest(newUrl);
+            saveCache(data);
+            await present(buildWidget(data, family, null), family);
+            return;
+          } catch (e2) {
+            console.error("新 URL 抓取最近事件失敗: " + e2);
+          }
+        }
+      }
+      await present(buildMessageWidget(
+        "URL 已失效",
+        resolved.source === "parameter"
+          ? "小工具參數裡的 webhook URL 已失效（HTTP 404）。請長按小工具 → 編輯小工具，把參數換成新的完整 URL（原有 ?account=／&calendar= 參數照留）。"
+          : "webhook URL 已失效（HTTP 404）。請在 Scriptable App 內執行本腳本，貼上新的完整 URL 重新設定。",
+        family
+      ), family);
+      return;
+    }
     const cached = loadCache();
     if (cached) {
       await present(buildWidget(cached.data, family, "離線快取 " + timeLabel(cached.fetchedAt)), family);
@@ -46,22 +75,23 @@ function resolveUrl() {
   const param = typeof args !== "undefined" && args.widgetParameter
     ? String(args.widgetParameter).trim()
     : "";
-  if (/^https?:\/\//i.test(param)) return param;
+  if (/^https?:\/\//i.test(param)) return { url: param, source: "parameter" };
   try {
     if (Keychain.contains(KEYCHAIN_KEY)) {
       const saved = String(Keychain.get(KEYCHAIN_KEY) || "").trim();
-      if (/^https?:\/\//i.test(saved)) return saved;
+      if (/^https?:\/\//i.test(saved)) return { url: saved, source: "keychain" };
     }
   } catch (e) {
     console.error("讀取 Keychain 失敗: " + e);
   }
-  return null;
+  return { url: null, source: null };
 }
 
-async function promptForUrl() {
+async function promptForUrl(message) {
   const alert = new Alert();
   alert.title = "TimeTree 最近事件";
-  alert.message = "貼上最近事件 webhook 的完整 URL（可帶 ?account= 與 &calendar= 參數）。URL 等同鑰匙，只會存在這台裝置的 Keychain。";
+  alert.message = message ||
+    "貼上最近事件 webhook 的完整 URL（可帶 ?account= 與 &calendar= 參數）。URL 等同鑰匙，只會存在這台裝置的 Keychain。";
   alert.addTextField("https://…", "");
   alert.addAction("儲存");
   alert.addCancelAction("取消");
@@ -77,15 +107,29 @@ async function promptForUrl() {
   return value;
 }
 
+function isWebhookNotFound(e) {
+  return Number(e && e.statusCode) === 404;
+}
+
 async function fetchNearest(url) {
   const req = new Request(url);
   req.method = "GET";
   req.timeoutInterval = REQUEST_TIMEOUT_SECONDS;
-  const res = await req.loadJSON();
+  let res = null;
+  try {
+    res = await req.loadJSON();
+  } catch (e) {
+    const status = req.response ? Number(req.response.statusCode || 0) : 0;
+    const err = new Error(status ? "HTTP " + status : String((e && e.message) || e));
+    err.statusCode = status;
+    throw err;
+  }
   const status = req.response ? Number(req.response.statusCode || 0) : 0;
   if (!res || res.ok !== true) {
     const message = (res && res.error && res.error.message) || ("HTTP " + (status || "未知"));
-    throw new Error(message);
+    const err = new Error(message);
+    err.statusCode = status;
+    throw err;
   }
   return res;
 }
@@ -325,4 +369,4 @@ async function present(w, family) {
   }
 }
 
-module.exports = { main, _test: { eventTimeLabel, dateLabel, modeLabel, isAllCalendars, eventSourceLabel } };
+module.exports = { main, _test: { eventTimeLabel, dateLabel, modeLabel, isAllCalendars, eventSourceLabel, isWebhookNotFound } };

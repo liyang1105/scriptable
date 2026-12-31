@@ -1,9 +1,9 @@
-// @scriptable-auto-update id=weather-widget version=1.0.0
+// @scriptable-auto-update id=weather-widget version=1.0.1
 // 天氣小工具主腳本，由 weather-widget.js（loader）自動下載更新，請勿直接安裝此檔。
 
 // ===== 設定 =====
 const WEBHOOK_URL =
-  "https://n8n.liyang.dev/webhook/5a37431d-9efa-4ae1-a46b-9de4092405c8";
+  "https://n8n.liyang.dev/webhook/weather-forecast-j266AfW6eaoZOaIN";
 
 const REFRESH_MINUTES = 15;
 
